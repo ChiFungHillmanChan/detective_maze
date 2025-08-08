@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>Detective Maze</title>
+<style>
+  :root{
+    --bg:#0b0b0b;
+    --fg:#eaeaea;
+    --accent:#ffd54a;
+    --cyan:#00ffff;
+    --warn:#ff7675;
+    --tile:144px; /* visual reference only; logic uses JS TILE constant */
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#111;color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Helvetica,Arial,sans-serif}
+  button,input,select{font:inherit}
+  /* Layout */
+  #app{display:flex;flex-direction:column;height:100%}
+  header{padding:10px 14px;border-bottom:1px solid #222;display:flex;align-items:center;gap:12px}
+  header h1{font-size:18px;margin:0;color:#fff}
+  main{flex:1;display:flex;min-height:0}
+  /* Three columns during game */
+  #gameView{display:flex;flex:1;min-width:0}
+  .leftHUD,.rightMini{padding:12px;display:flex;flex-direction:column;gap:10px}
+  .leftHUD{width:220px;border-right:1px solid #222}
+  .rightMini{width:260px;border-left:1px solid #222;align-items:center}
+  .badge{background:#1a1a1a;border:1px solid #2a2a2a;padding:10px 12px;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .badge .label{opacity:.85}
+  .badge .value{font-weight:700}
+  .stack{display:flex;flex-direction:column;gap:10px}
+  .centerStage{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative}
+  #gameCanvas{background:#000;display:block;max-width:100%;outline:none;border:0}
+  .miniWrap{display:flex;flex-direction:column;align-items:center;gap:8px}
+  .miniWrap canvas{background:#000;display:block;image-rendering:pixelated;image-rendering:crisp-edges}
+  .caption{font-size:12px;opacity:.8}
+  /* Main menu */
+  #menu{display:flex;flex:1;align-items:center;justify-content:center}
+  .card{background:#151515;border:1px solid #2b2b2b;border-radius:14px;padding:18px 18px 16px;max-width:520px;width:92%;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+  .card h2{margin:0 0 12px;font-size:22px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .row label{font-weight:600;opacity:.9}
+  .row select{background:#101010;border:1px solid #323232;color:#eaeaea;border-radius:8px;padding:8px 10px}
+  .row button{background:#ffd54a;color:#1a1a1a;border:0;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer}
+  .row button:focus-visible{outline:2px solid #fff}
+  .note{font-size:12px;opacity:.8;margin-top:8px}
+  /* Modal / Toasts */
+  .modalBack{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal{background:#141414;border:1px solid #333;border-radius:14px;max-width:520px;width:92%;padding:18px;display:flex;flex-direction:column;gap:10px}
+  .modal h3{margin:0;font-size:18px}
+  .modal input{background:#0f0f0f;border:1px solid #333;color:#eaeaea;border-radius:8px;padding:9px 10px}
+  .modal .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+  .btn{background:#222;color:#eee;border:1px solid #333;border-radius:8px;padding:8px 12px;cursor:pointer}
+  .btn.primary{background:#ffd54a;color:#151515;border-color:#e1b941;font-weight:800}
+  .btn.warn{background:#2a1717;color:#ffc9c9;border-color:#5f2a2a}
+  .toastWrap{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;flex-direction:column;gap:10px;align-items:center;z-index:60;pointer-events:none}
+  .toast{background:#111;border:1px solid #333;color:#ffeaa7;padding:8px 12px;border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+  /* Virtual stick */
+  #stick{position:fixed;left:16px;bottom:16px;width:160px;height:160px;border-radius:50%;background:rgba(255,255,255,.04);border:1px solid #2d2d2d;touch-action:none;user-select:none;z-index:40}
+  #stick .thumb{position:absolute;left:50%;top:50%;width:74px;height:74px;border-radius:50%;transform:translate(-50%,-50%);background:rgba(255,213,74,.2);border:1px solid #e1b941;box-shadow:0 0 14px rgba(255,213,74,.2) inset}
+  /* Hide stick on wide desktop if mouse used; keep for touch devices */
+  @media (hover:hover) and (pointer:fine){
+    #stick{opacity:.75}
+  }
+  @media (max-width:880px){
+    /* Stack on mobile */
+    #gameView{flex-direction:column}
+    .leftHUD{width:auto;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid #222}
+    .rightMini{width:auto;border-left:0;border-top:1px solid #222}
+    .centerStage{min-height:0;flex:1}
+  }
+  /* Mini-map fixed sizes */
+  .mini-outer{width:220px;height:220px}
+  @media (max-width:880px){
+    .mini-outer{width:140px;height:140px}
+  }
+  /* Accessibility focus */
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>🕵️ Detective Maze</h1>
+    <div style="font-size:12px;opacity:.8">WASD to move • Touch joystick on mobile</div>
+  </header>
+
+  <div id="menu" role="region" aria-label="Main menu">
+    <div class="card">
+      <h2>Start a New Case</h2>
+      <div class="row" style="margin-bottom:10px">
+        <label for="modeSel">🎮 Mode</label>
+        <select id="modeSel" aria-label="Select difficulty">
+          <option value="easy">Easy — 15×15</option>
+          <option value="medium">Medium — 25×25</option>
+          <option value="hard">Hard — 35×35</option>
+        </select>
+        <button id="startBtn" aria-label="Start game">Start</button>
+      </div>
+      <div class="note">Find the 🚪 and enter the correct password. Pick up 💡 to widen your light. Beware of 💥 broken bulbs. Open 📦 to get clues. Good luck, detective.</div>
+    </div>
+  </div>
+
+  <main id="gameView" style="display:none" role="region" aria-label="Game view">
+    <aside class="leftHUD" aria-label="HUD">
+      <div class="stack" style="width:100%">
+        <div class="badge" aria-live="polite"><div class="label">⏱️ Time</div><div class="value" id="timeTxt">00:00</div></div>
+        <div class="badge"><div class="label">🎮 Mode</div><div class="value" id="modeTxt">Easy</div></div>
+        <div class="badge"><div class="label">💡 Bulbs</div><div class="value" id="bulbTxt">0</div></div>
+        <div class="badge"><div class="label">📦 Boxes</div><div class="value" id="boxTxt">0</div></div>
+        <button id="quitBtn" class="btn warn" aria-label="Return to menu">Return to Main Menu</button>
+      </div>
+    </aside>
+    <section class="centerStage">
+      <canvas id="gameCanvas" width="960" height="640" tabindex="0" aria-label="Main game canvas"></canvas>
+      <!-- Virtual Joystick -->
+      <div id="stick" aria-label="Virtual joystick" role="application">
+        <div class="thumb" id="thumb"></div>
+      </div>
+    </section>
+    <aside class="rightMini">
+      <div class="miniWrap">
+        <div class="mini-outer">
+          <canvas id="miniCanvas" width="220" height="220" aria-label="Mini-map"></canvas>
+        </div>
+        <div class="caption">Mini-map (player & door)</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Modal -->
+  <div class="modalBack" id="modalBack" aria-modal="true" role="dialog">
+    <div class="modal" role="document">
+      <h3 id="modalTitle">Clue</h3>
+      <div id="modalText" style="white-space:pre-wrap"></div>
+      <input id="modalInput" type="text" autocomplete="off"/>
+      <div class="actions">
+        <button class="btn" id="closeBtn">Close</button>
+        <button class="btn primary" id="submitBtn">Submit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div class="toastWrap" id="toastWrap" aria-live="polite"></div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  // ======== Constants / Config ========
+  const TILE = 144;
+  const baseLightTiles = 2.2;
+  const lightIncTiles = 1.2;
+  const PLAYER_SIZE_TILES = 0.7;
+  const PLAYER_HALF = PLAYER_SIZE_TILES/2;
+
+  const STATES = { MAIN_MENU:0, PLAYING:1, POPUP:2, WIN:3 };
+  let state = STATES.MAIN_MENU;
+
+  const MODES = {
+    easy:   {name:'Easy',   w:15, h:15, bulbs:5, boxes:1, brokenBulbs:0, pass:'hillman'},
+    medium: {name:'Medium', w:25, h:25, bulbs:3, boxes:2, brokenBulbs:0, pass:'hi3'},
+    hard:   {name:'Hard',   w:35, h:35, bulbs:6, boxes:3, brokenBulbs:5, pass:'5207'}
+  };
+
+  // ======== Elements ========
+  const menu = document.getElementById('menu');
+  const gameView = document.getElementById('gameView');
+  const modeSel = document.getElementById('modeSel');
+  const startBtn = document.getElementById('startBtn');
+  const quitBtn = document.getElementById('quitBtn');
+
+  const timeTxt = document.getElementById('timeTxt');
+  const modeTxt = document.getElementById('modeTxt');
+  const bulbTxt = document.getElementById('bulbTxt');
+  const boxTxt = document.getElementById('boxTxt');
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const mini = document.getElementById('miniCanvas');
+  const mctx = mini.getContext('2d');
+
+  const stick = document.getElementById('stick');
+  const thumb = document.getElementById('thumb');
+
+  const modalBack = document.getElementById('modalBack');
+  const modalTitle = document.getElementById('modalTitle');
+  const modalText = document.getElementById('modalText');
+  const modalInput = document.getElementById('modalInput');
+  const submitBtn = document.getElementById('submitBtn');
+  const closeBtn = document.getElementById('closeBtn');
+
+  const toastWrap = document.getElementById('toastWrap');
+
+  // ======== Game State ========
+  let keys = new Set();
+  let joyVec = {x:0,y:0};
+  let currentMode = MODES.easy;
+
+  let gridW=0, gridH=0, grid=null; // 1=wall, 0=floor
+  let player = {x:1.5,y:1.5,vx:0,vy:0};
+  let door = {x:0,y:0}; // in tile coords (centered at tile+0.5)
+  let bulbs = []; // {x,y,broken, taken:false}
+  let boxes = []; // {x,y,opened:false,index:int}
+  let collectedBulbs = 0; // includes broken
+  let openedBoxes = 0;
+  let workingBulbsCollected = 0;
+
+  let lightTiles = baseLightTiles;
+
+  // Timer
+  let gameStartTime = 0;
+  let pausedAccum = 0;
+  let pauseBegan = 0;
+
+  // Popups meta
+  let activeBoxIndex = -1;
+  let openingDoor = false;
+
+  // ======== Utility ========
+  function randInt(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+  function inBounds(c,r){ return c>=0 && r>=0 && c<gridW && r<gridH; }
+  function isFloor(c,r){ return inBounds(c,r) && grid[r*gridW+c]===0; }
+
+  function showToast(text, ms=1500){
+    const el = document.createElement('div');
+    el.className='toast';
+    el.textContent = text;
+    toastWrap.appendChild(el);
+    setTimeout(()=>{ el.style.transition='opacity .25s'; el.style.opacity='0'; }, ms);
+    setTimeout(()=>{ toastWrap.removeChild(el); }, ms+300);
+  }
+
+  function now(){ return performance.now(); }
+
+  function fmtTime(ms){
+    const s = Math.floor(ms/1000);
+    const mm = Math.floor(s/60).toString().padStart(2,'0');
+    const ss = (s%60).toString().padStart(2,'0');
+    return `${mm}:${ss}`;
+  }
+
+  // ======== Maze Generation (recursive backtracker) ========
+  function genMaze(w,h){
+    gridW=w; gridH=h;
+    grid = new Uint8Array(w*h);
+    // init as walls
+    grid.fill(1);
+    // carve odd cells
+    for(let r=1;r<h;r+=2){
+      for(let c=1;c<w;c+=2){
+        grid[r*w+c]=0;
+      }
+    }
+    // backtracker
+    const dirs = [[0,-2],[2,0],[0,2],[-2,0]];
+    const stack = [[1,1]];
+    const seen = new Set(['1,1']);
+    while(stack.length){
+      const [cx,cy] = stack[stack.length-1];
+      // shuffle dirs
+      for(let i=dirs.length-1;i>0;i--){
+        const j=randInt(0,i);
+        [dirs[i],dirs[j]]=[dirs[j],dirs[i]];
+      }
+      let moved=false;
+      for(const [dx,dy] of dirs){
+        const nx=cx+dx, ny=cy+dy;
+        if(nx<=0||ny<=0||nx>=w-1||ny>=h-1) continue;
+        const key=`${nx},${ny}`;
+        if(!seen.has(key)){
+          seen.add(key);
+          // knock wall between
+          grid[(cy+ny)/2*w + (cx+nx)/2]=0;
+          stack.push([nx,ny]);
+          moved=true; break;
+        }
+      }
+      if(!moved) stack.pop();
+    }
+    // ensure start and end open
+    grid[1*w+1]=0;
+    grid[(h-2)*w+(w-2)]=0;
+  }
+
+  // ======== Placement ========
+  function randomFloorNotNear(excludeList=[], minDist=0){
+    // tile coords integer
+    let tries=0;
+    while(tries++<10000){
+      const c=randInt(1,gridW-2), r=randInt(1,gridH-2);
+      if(!isFloor(c,r)) continue;
+      let ok=true;
+      for(const p of excludeList){
+        const dx=c - p.x;
+        const dy=r - p.y;
+        if(Math.hypot(dx,dy) < minDist){ ok=false; break; }
+      }
+      if(ok) return {x:c,y:r};
+    }
+    // fallback
+    return {x:1,y:1};
+  }
+
+  function placeObjects(){
+    bulbs.length=0; boxes.length=0;
+    collectedBulbs=0; openedBoxes=0; workingBulbsCollected=0;
+    lightTiles = baseLightTiles;
+
+    // Player start near (1.5,1.5)
+    player.x=1.5; player.y=1.5;
+
+    // Door at (gridW-2, gridH-2)
+    door.x = gridW-2 + 0.5;
+    door.y = gridH-2 + 0.5;
+
+    // Bulbs: total = mode.bulbs, broken = mode.brokenBulbs
+    const totalB = currentMode.bulbs;
+    const brokenB = currentMode.brokenBulbs;
+    const working = Math.max(0, totalB - brokenB);
+    // place broken first
+    for(let i=0;i<brokenB;i++){
+      const p = randomFloorNotNear([{x:1,y:1}], 1.5);
+      bulbs.push({x:p.x+0.5,y:p.y+0.5,broken:true,taken:false});
+    }
+    for(let i=0;i<working;i++){
+      const p = randomFloorNotNear([{x:1,y:1}], 1.5);
+      bulbs.push({x:p.x+0.5,y:p.y+0.5,broken:false,taken:false});
+    }
+    // Boxes
+    for(let i=0;i<currentMode.boxes;i++){
+      const p = randomFloorNotNear([{x:1,y:1}], 1.5);
+      boxes.push({x:p.x+0.5,y:p.y+0.5,opened:false,index:i});
+    }
+  }
+
+  // ======== Mini-map ========
+  function sizeMiniToCSS(){
+    // Match CSS box (220 desktop / 140 mobile)
+    const rect = mini.parentElement.getBoundingClientRect();
+    const size = Math.floor(Math.min(rect.width, rect.height));
+    mini.width = size; mini.height = size;
+  }
+
+  function drawMini(){
+    const size = Math.min(mini.width, mini.height);
+    const scaleX = size / gridW;
+    const scaleY = size / gridH;
+    mctx.clearRect(0,0,mini.width,mini.height);
+    // background black
+    mctx.fillStyle = '#000';
+    mctx.fillRect(0,0,mini.width,mini.height);
+    // walls white
+    mctx.fillStyle = '#fff';
+    for(let r=0;r<gridH;r++){
+      for(let c=0;c<gridW;c++){
+        if(grid[r*gridW+c]===1){
+          mctx.fillRect(Math.floor(c*scaleX), Math.floor(r*scaleY),
+                        Math.ceil(scaleX), Math.ceil(scaleY));
+        }
+      }
+    }
+    // markers
+    // player cyan
+    const px = Math.max(0, Math.min(size-1, Math.round(player.x*scaleX)));
+    const py = Math.max(0, Math.min(size-1, Math.round(player.y*scaleY)));
+    mctx.fillStyle = '#00ffff';
+    mctx.beginPath(); mctx.arc(px, py, Math.max(2, size*0.008), 0, Math.PI*2); mctx.fill();
+    // door yellow/orange
+    const dx = Math.max(0, Math.min(size-1, Math.round(door.x*scaleX)));
+    const dy = Math.max(0, Math.min(size-1, Math.round(door.y*scaleY)));
+    mctx.fillStyle = '#ffcc00';
+    mctx.beginPath(); mctx.arc(dx, dy, Math.max(2, size*0.008), 0, Math.PI*2); mctx.fill();
+  }
+
+  // ======== Input ========
+  function onKeyDown(e){
+    if(e.repeat) return; // ignore repeats
+    if(['KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
+      e.preventDefault();
+      keys.add(e.code);
+    }
+    if(e.code==='Escape'){
+      // Close modal if open
+      if(state===STATES.POPUP){ closeModal(); }
+    }
+  }
+  function onKeyUp(e){
+    if(['KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
+      e.preventDefault();
+      keys.delete(e.code);
+    }
+  }
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+
+  // Joystick
+  (function initStick(){
+    let active=false;
+    function setThumb(dx,dy){
+      const maxR = 50;
+      const len = Math.hypot(dx,dy);
+      const k = len>maxR ? maxR/len : 1;
+      const x = dx*k, y = dy*k;
+      thumb.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
+      // movement vector normalized to unit
+      joyVec.x = (len<6)?0:(x/maxR);
+      joyVec.y = (len<6)?0:(y/maxR);
+    }
+    function resetThumb(){
+      thumb.style.transform = 'translate(-50%,-50%)';
+      joyVec.x = 0; joyVec.y = 0;
+    }
+    function localPos(ev){
+      const rect = stick.getBoundingClientRect();
+      const t = (ev.touches && ev.touches[0]) ? ev.touches[0] : ev;
+      return { x: t.clientX - (rect.left + rect.width/2),
+               y: t.clientY - (rect.top + rect.height/2) };
+    }
+    const prevent = e=>{ e.preventDefault(); };
+
+    // Touch
+    stick.addEventListener('touchstart', (e)=>{ prevent(e); active=true; const p=localPos(e); setThumb(p.x,p.y); }, {passive:false});
+    stick.addEventListener('touchmove',  (e)=>{ prevent(e); if(!active) return; const p=localPos(e); setThumb(p.x,p.y); }, {passive:false});
+    stick.addEventListener('touchend',   (e)=>{ prevent(e); active=false; resetThumb(); }, {passive:false});
+    stick.addEventListener('touchcancel',(e)=>{ prevent(e); active=false; resetThumb(); }, {passive:false});
+
+    // Mouse / Pointer (optional for desktop)
+    stick.addEventListener('mousedown',(e)=>{ e.preventDefault(); active=true; const p=localPos(e); setThumb(p.x,p.y); });
+    window.addEventListener('mousemove',(e)=>{ if(!active) return; const p=localPos(e); setThumb(p.x,p.y); });
+    window.addEventListener('mouseup',  ()=>{ if(!active) return; active=false; resetThumb(); });
+  })();
+
+  // Prevent page scroll on space while canvas in focus (safety)
+  window.addEventListener('keydown', (e)=>{ if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); }, {passive:false});
+
+  // ======== Collision (AABB) ========
+  function solidAt(x,y){
+    const c = Math.floor(x), r = Math.floor(y);
+    if(!inBounds(c,r)) return true;
+    return grid[r*gridW+c]===1;
+  }
+
+  function movePlayer(dt){
+    // Build desired direction from keys + joystick
+    let dx = (keys.has('KeyD')?1:0) + (keys.has('KeyA')?-1:0) + joyVec.x;
+    let dy = (keys.has('KeyS')?1:0) + (keys.has('KeyW')?-1:0) + joyVec.y;
+    // Normalize
+    const len = Math.hypot(dx,dy);
+    if(len>0){ dx/=len; dy/=len; } else { dx=0; dy=0; }
+    const speedTilesPerSec = 3.0;
+    const vx = dx * speedTilesPerSec * dt;
+    const vy = dy * speedTilesPerSec * dt;
+
+    let nx = player.x + vx;
+    let ny = player.y + vy;
+
+    // AABB collision against surrounding tiles; axis separated
+    // Check X
+    if(vx!==0){
+      const sign = Math.sign(vx);
+      const xProbe = nx + sign*PLAYER_HALF;
+      // vertical span
+      const top = Math.floor(player.y - PLAYER_HALF + 0.001);
+      const bottom = Math.floor(player.y + PLAYER_HALF - 0.001);
+      let blocked=false;
+      for(let rr=top; rr<=bottom; rr++){
+        if(solidAt(xProbe, rr+0.001)){ blocked=true; break; }
+      }
+      if(blocked){
+        // clamp to tile boundary
+        const tileEdge = (sign>0)? Math.floor(nx + PLAYER_HALF) : Math.ceil(nx - PLAYER_HALF);
+        nx = tileEdge - sign*PLAYER_HALF - 0.0001*sign;
+      }
+    }
+    // Check Y
+    if(vy!==0){
+      const sign = Math.sign(vy);
+      const yProbe = ny + sign*PLAYER_HALF;
+      const left = Math.floor(nx - PLAYER_HALF + 0.001);
+      const right= Math.floor(nx + PLAYER_HALF - 0.001);
+      let blocked=false;
+      for(let cc=left; cc<=right; cc++){
+        if(solidAt(cc+0.001, yProbe)){ blocked=true; break; }
+      }
+      if(blocked){
+        const tileEdge = (sign>0)? Math.floor(ny + PLAYER_HALF) : Math.ceil(ny - PLAYER_HALF);
+        ny = tileEdge - sign*PLAYER_HALF - 0.0001*sign;
+      }
+    }
+    player.x = nx; player.y = ny;
+  }
+
+  // ======== Interactions ========
+  function sameTile(a,b){ return Math.floor(a.x)===Math.floor(b.x) && Math.floor(a.y)===Math.floor(b.y); }
+
+  function checkPickups(){
+    // bulbs
+    for(const b of bulbs){
+      if(b.taken) continue;
+      if(sameTile(player, b)){
+        b.taken=true;
+        collectedBulbs++;
+        if(b.broken){
+          showToast('This light bulb is broken.');
+        }else{
+          workingBulbsCollected++;
+          lightTiles += lightIncTiles;
+        }
+        updateHUD();
+      }
+    }
+    // boxes
+    for(const bx of boxes){
+      if(bx.opened) continue;
+      if(sameTile(player, bx)){
+        bx.opened=true;
+        openedBoxes++;
+        updateHUD();
+        openBoxModal(bx.index);
+        break;
+      }
+    }
+    // door
+    const doorTile = {x:Math.floor(door.x), y:Math.floor(door.y)};
+    if(sameTile(player, doorTile)){
+      openDoorModal();
+    }
+  }
+
+  function teleportDoorAway(){
+    // move to random floor >= ~2 tiles away from player
+    const pTile = {x:Math.floor(player.x), y:Math.floor(player.y)};
+    const pos = randomFloorNotNear([pTile], 2.2);
+    door.x = pos.x + 0.5;
+    door.y = pos.y + 0.5;
+    showToast('The door has been moved as you answer wrong >.<', 1600);
+    drawMini(); // immediate repaint
+  }
+
+  // ======== HUD ========
+  function updateHUD(){
+    bulbTxt.textContent = String(collectedBulbs);
+    boxTxt.textContent = String(openedBoxes);
+  }
+
+  // ======== Modal Handling ========
+  function openModal(title, text, withInput, onSubmit){
+    modalTitle.textContent = title;
+    modalText.textContent = text;
+    modalInput.value='';
+    modalInput.style.display = withInput ? 'block' : 'none';
+
+    // Clear previous handlers (avoid duplicates)
+    submitBtn.onclick = null;
+    closeBtn.onclick = null;
+
+    submitBtn.onclick = ()=>{
+      if(withInput){
+        const v = modalInput.value.trim();
+        onSubmit && onSubmit(v);
+      }else{
+        closeModal();
+      }
+    };
+    closeBtn.onclick = ()=>{ closeModal(); };
+
+    modalBack.style.display = 'flex';
+    state = STATES.POPUP;
+    // pause timer
+    pauseBegan = now();
+
+    setTimeout(()=>{ if(withInput) modalInput.focus(); else closeBtn.focus(); }, 0);
+  }
+
+  function closeModal(){
+    if(state!==STATES.POPUP) return;
+    modalBack.style.display='none';
+    state = STATES.PLAYING;
+    // resume timer (accumulate paused time)
+    if(pauseBegan){ pausedAccum += (now() - pauseBegan); pauseBegan=0; }
+    canvas.focus();
+  }
+
+  // Boxes questions (fixed text & fixed answers)
+  function openBoxModal(idx){
+    state = STATES.POPUP; // set early to freeze input
+    if(currentMode===MODES.easy){
+      // 1 box
+      openModal('Mystery Box', 'What is my name?', true, (val)=>{
+        // answer hillman (not case sensitive)
+        if(val.toLowerCase()==='hillman'){ closeModal(); }
+        else { closeModal(); }
+      });
+    }else if(currentMode===MODES.medium){
+      if(idx===0){
+        openModal('Box A', 'How many light bulbs in this maze? Enter the last digit.', true, (val)=>{
+          // Should be "3"
+          if(val.trim()==='3'){ closeModal(); } else { closeModal(); }
+        });
+      }else{
+        openModal('Box B', 'What is my name again? The first two letters of my name will be the first two digits.', true, (val)=>{
+          // Should be "hi"
+          if(val.toLowerCase()==='hi'){ closeModal(); } else { closeModal(); }
+        });
+      }
+    }else{
+      // hard: (a),(b),(c)
+      if(idx===0){
+        openModal('Box (a)', 'How many light bulbs are broken? This is the first digit.', true, (val)=>{
+          // Should be "5"
+          if(val.trim()==='5'){ closeModal(); } else { closeModal(); }
+        });
+      }else if(idx===1){
+        openModal('Box (b)', 'How many mystery boxes and light bulbs are in this map in total? This will be the second and third digit.', true, (val)=>{
+          // Should be "20" per spec (fixed)
+          if(val.trim()==='20'){ closeModal(); } else { closeModal(); }
+        });
+      }else{
+        openModal('Box (c)', 'What is the sum of the first 3 digits? This will be the last digit.', true, (val)=>{
+          // Should be "7"
+          if(val.trim()==='7'){ closeModal(); } else { closeModal(); }
+        });
+      }
+    }
+  }
+
+  function openDoorModal(){
+    if(state===STATES.POPUP || openingDoor) return;
+    openingDoor = true;
+    openModal('Final Door', 'Enter the password to escape.', true, (val)=>{
+      openingDoor=false;
+      const correct = currentMode.pass;
+      if(val.trim().toLowerCase()===correct.toLowerCase()){
+        winGame();
+      }else{
+        closeModal();
+        teleportDoorAway();
+      }
+    });
+  }
+
+  // ======== Render ========
+  function resizeCanvas(){
+    // Fill available centerStage space while keeping integer size
+    const parent = canvas.parentElement.getBoundingClientRect();
+    const w = Math.max(320, Math.floor(parent.width));
+    const h = Math.max(240, Math.floor(parent.height));
+    if(canvas.width!==w || canvas.height!==h){
+      canvas.width=w; canvas.height=h;
+    }
+    sizeMiniToCSS();
+    drawMini();
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  function drawWorld(){
+    ctx.save();
+    // camera: player centered
+    const center = {x: canvas.width/2, y: canvas.height/2};
+    const worldPx = {x: player.x*TILE, y: player.y*TILE};
+    const offset = {x: center.x - worldPx.x, y: center.y - worldPx.y};
+    ctx.translate(offset.x, offset.y);
+
+    // Floor (black) fill whole potential bounds by drawing only walls later (floor already black via canvas bg)
+    // Draw walls (white squares)
+    ctx.fillStyle = '#fff';
+    for(let r=0;r<gridH;r++){
+      for(let c=0;c<gridW;c++){
+        if(grid[r*gridW+c]===1){
+          ctx.fillRect(c*TILE, r*TILE, TILE, TILE);
+        }
+      }
+    }
+
+    // Items
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font = `${Math.floor(TILE*0.55)}px sans-serif`;
+
+    for(const b of bulbs){
+      if(b.taken) continue;
+      ctx.fillStyle = '#ffd54a';
+      ctx.save();
+      ctx.translate(b.x*TILE, b.y*TILE);
+      ctx.scale(1,1);
+      ctx.fillText(b.broken?'💥':'💡', 0, 2);
+      ctx.restore();
+    }
+    for(const bx of boxes){
+      if(bx.opened) continue;
+      ctx.fillStyle='#ddd';
+      ctx.fillText('📦', bx.x*TILE, bx.y*TILE+2);
+    }
+    // Door
+    ctx.fillText('🚪', door.x*TILE, door.y*TILE+2);
+
+    // Player (simple pixel block)
+    const px = (player.x - PLAYER_HALF)*TILE;
+    const py = (player.y - PLAYER_HALF)*TILE;
+    const ps = PLAYER_SIZE_TILES*TILE;
+    ctx.fillStyle = '#ff44ff';
+    ctx.fillRect(px, py, ps, ps);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(px+ps*0.25, py+ps*0.25, ps*0.15, ps*0.15); // eye
+    ctx.fillRect(px+ps*0.60, py+ps*0.25, ps*0.15, ps*0.15);
+
+    ctx.restore();
+
+    // Yellow halo tint on top of world (inside the light)
+    const rad = lightTiles*TILE;
+    const g1 = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, rad);
+    g1.addColorStop(0, 'rgba(255,235,59,0.25)');
+    g1.addColorStop(0.6, 'rgba(255,235,59,0.10)');
+    g1.addColorStop(1, 'rgba(255,235,59,0.00)');
+    ctx.fillStyle = g1;
+    ctx.beginPath(); ctx.arc(center.x, center.y, rad, 0, Math.PI*2); ctx.fill();
+
+    // Full black overlay + punch-out
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,1)';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.globalCompositeOperation = 'destination-out';
+    const g = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, rad);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(center.x, center.y, rad, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  // ======== Win ========
+  function winGame(){
+    // switch to WIN state and show summary modal with button
+    const timeMs = now() - gameStartTime - pausedAccum;
+    const summary = `You escaped!\n\nTime: ${fmtTime(timeMs)}\nMode: ${currentMode.name}\nBulbs: ${collectedBulbs}\nBoxes: ${openedBoxes}`;
+    openModal('Case Closed', summary, false, null);
+    state = STATES.WIN;
+    // repurpose buttons
+    closeBtn.textContent='Return to Main Menu';
+    closeBtn.onclick = ()=>{ modalBack.style.display='none'; toMenu(); };
+    submitBtn.style.display='none';
+  }
+
+  // ======== Loop ========
+  let lastT = 0;
+  function frame(t){
+    requestAnimationFrame(frame);
+    if(lastT===0) lastT=t;
+    const dt = Math.min(0.05, (t-lastT)/1000);
+    lastT = t;
+
+    if(state===STATES.PLAYING){
+      movePlayer(dt);
+      checkPickups();
+      // update timer text
+      const elapsed = now() - gameStartTime - pausedAccum;
+      timeTxt.textContent = fmtTime(elapsed);
+    }
+    // Draw everything regardless (ensures black margins near edges)
+    drawWorld();
+    // live mini optional (smooth dot)
+    drawMini();
+  }
+
+  // ======== Game Flow ========
+  function startGame(){
+    state = STATES.PLAYING;
+    modeTxt.textContent = currentMode.name;
+    // generate maze
+    genMaze(currentMode.w, currentMode.h);
+    placeObjects();
+    updateHUD();
+    sizeMiniToCSS();
+    drawMini();
+    // timer
+    gameStartTime = now();
+    pausedAccum = 0; pauseBegan = 0;
+
+    // show game view
+    menu.style.display='none';
+    gameView.style.display='flex';
+    resizeCanvas();
+    canvas.focus();
+  }
+
+  function toMenu(){
+    state = STATES.MAIN_MENU;
+    menu.style.display='flex';
+    gameView.style.display='none';
+    // reset modal buttons
+    submitBtn.style.display='inline-block';
+    submitBtn.textContent='Submit';
+    closeBtn.textContent='Close';
+  }
+
+  // ======== Events ========
+  startBtn.addEventListener('click', ()=>{
+    const m = modeSel.value;
+    currentMode = MODES[m];
+    startGame();
+  });
+  quitBtn.addEventListener('click', ()=>{ toMenu(); });
+
+  // Start loop
+  resizeCanvas();
+  requestAnimationFrame(frame);
+
+  // Expose for debugging (optional)
+  // window.__dbg = {grid,player,bulbs,boxes};
+})();
+</script>
+</body>
+</html>
